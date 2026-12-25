@@ -31,8 +31,6 @@ urlPrefix: https://html.spec.whatwg.org/multipage/indices.html; spec: HTML;
 urlPrefix: https://html.spec.whatwg.org/multipage/document-sequences.html; spec: HTML;
     type: dfn; url: #child-browsing-context; text: child browsing context;
     type: dfn; url: #list-of-the-descendant-browsing-contexts; text: descendant browsing context;
-urlPrefix: https://html.spec.whatwg.org/multipage/webappapis.html; spec: HTML;
-    type: dfn; url: #event-loop-processing-model; text: event loop processing model;
 </pre>
 <pre class=link-defaults>
 spec:css-break-4; type:dfn; text:fragment
@@ -413,9 +411,16 @@ events are also not excluding inputs.
     readonly attribute FrozenArray&lt;LayoutShiftAttribution&gt; sources;
     [Default] object toJSON();
   };
+
+  LayoutShift includes PaintTimingMixin;
 </pre>
 
-All attributes have the values which are assigned to them by the steps to
+The {{PerformanceEntry/startTime}} attribute's getter must return the value of [=this=]'s
+{{PaintTimingMixin/renderTime}}.
+
+The {{PerformanceEntry/duration}} attribute's getter must return 0.
+
+All other attributes have the values which are assigned to them by the steps to
 [=report the layout shift=].
 
 The <dfn attribute for=LayoutShift>value</dfn> attribute returns the [=layout
@@ -476,44 +481,57 @@ attributes have the values which are assigned to them by the steps to
 Processing model {#sec-processing-model}
 ========================================
 
-Within the [=update the rendering=] step of the [=event loop processing
-model=], a user agent implementing the Layout Instability API MUST perform the
-following step after the step that invokes the [=mark paint timing=]
-algorithm:
+<div algorithm="mark paint timing additions">
+Within [[PAINT-TIMING]]'s [=mark paint timing=] algorithm, after painting and before
+[=pending paint-timed entries=] are cloned and stamped (immediately after the step that invokes
+[=report largest contentful paint=]), a user agent implementing the Layout Instability API MUST
+perform the following step given a [=fully active=] {{Document}} |document| and a
+[=/paint timing info=] |paintTimingInfo|:
 
-1. For each [=fully active=] {{Document}} in <em>docs</em>, invoke the algorithm to
-    [=report the layout shift=] for that {{Document}}.
+1. [=Report the layout shift=] given |document| and |paintTimingInfo|.
+
+</div>
+
+Note: Running [=report the layout shift=] inside [=mark paint timing=] ensures layout shifts are
+reported at most once per painted animation frame (ignoring unrendered mid-frame layout
+calculations) and share the same [=/paint timing info=] and end-of-paint
+{{PerformanceEntry/navigationId}} as other paint-timed entries from that frame.
 
 Report the layout shift {#sec-report-layout-shift}
 -----------------------------------------------------
 
 <div algorithm="report the layout shift">
 When asked to <dfn export>report the layout shift</dfn> for a [=fully active=]
-{{Document}} |D|, run the following steps:
+{{Document}} |D| and a [=/paint timing info=] |paintTimingInfo|, run the following steps:
 
 1. If the current [=layout shift value=] of |D| is not 0:
-    1. Create a new {{LayoutShift}} object |newEntry| with |D|'s [=relevant realm=].
+    1. Create a new {{LayoutShift}} object |newEntry| with |D|'s [=relevant realm=], whose
+        [=PaintTimingMixin/paint timing info=] is |paintTimingInfo|.
     1. Set |newEntry|'s {{PerformanceEntry/name}} attribute to the empty string.
     1. Set |newEntry|'s {{PerformanceEntry/entryType}} attribute to
         <code>"layout-shift"</code>.
-    1. Set |newEntry|'s {{PerformanceEntry/startTime}} attribute to [=current
-        high resolution time=] given |D|'s [=relevant global object=].
-    1. Set |newEntry|'s {{PerformanceEntry/duration}} attribute to 0.
     1. Set |newEntry|'s {{LayoutShift/value}} attribute to
         the current [=layout shift value=] of |D|.
     1. Set |newEntry|'s {{LayoutShift/lastInputTime}}
         attribute to the time of the most recent [=excluding input=], or 0 if
         no excluding input has occurred during the browsing session.
     1. Set |newEntry|'s {{LayoutShift/hadRecentInput}}
-        attribute to <code>true</code> if {{LayoutShift/lastInputTime}} is less
-        than 500 milliseconds in the past, and <code>false</code> otherwise.
+        attribute to <code>true</code> if |newEntry|'s {{LayoutShift/lastInputTime}} is greater
+        than 0 and |paintTimingInfo|'s [=paint timing info/rendering update end time=] minus
+        |newEntry|'s {{LayoutShift/lastInputTime}} is less than 500 milliseconds, and
+        <code>false</code> otherwise.
     1. Set |newEntry|'s {{LayoutShift/sources}} attribute
         to the result of invoking the algorithm to [=report the layout shift
         sources=] for |D|.
-    1. [=queue a PerformanceEntry|Queue the PerformanceEntry=]
-        |newEntry| object.
+    1. [=Queue a paint-timed PerformanceEntry=] given |newEntry|.
 
 </div>
+
+Note: {{LayoutShift/hadRecentInput}} is evaluated against
+[=paint timing info/rendering update end time=] (the frame's paint time) rather than delayed
+presentation feedback. See
+<a href="https://github.com/WICG/layout-instability/issues/123">issue #123</a> for discussion of
+animation-frame boundaries and input exclusion.
 
 Report the layout shift sources {#sec-report-layout-shift-sources}
 ------------------------------------------------------------------
@@ -583,6 +601,12 @@ run the following steps:
 
 Security & privacy considerations {#priv-sec}
 ===============================================
+
+This API relies on [[PAINT-TIMING]] for {{PaintTimingMixin}} ({{PaintTimingMixin/paintTime}},
+{{PaintTimingMixin/presentationTime}}, and {{PaintTimingMixin/renderTime}}) and element exposure
+checks ([=exposed for paint timing=]), and inherits the considerations described in
+[[PAINT-TIMING#sec-security]] (covering cross-origin isolation and timestamp coarsening for
+presentation timing, platform display cadence, and cross-frame and DOM boundary isolation).
 
 Layout instability bears an indirect relationship to
 [[RESOURCE-TIMING]], as slow resources could cause
